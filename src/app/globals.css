@@ -156,3 +156,14 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Hide Next.js development indicators, toasts, and insight pills */
+nextjs-portal,
+[data-nextjs-toast],
+#nextjs-dev-tools-indicator {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
