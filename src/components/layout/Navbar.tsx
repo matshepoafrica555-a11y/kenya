@@ -22,7 +22,9 @@ import {
 export const Navbar: React.FC = () => {
   const pathname = usePathname();
   const { openQuoteModal } = useQuote();
+  const isHomePage = pathname === "/";
   const [isScrolled, setIsScrolled] = useState(false);
+  const [isNavbarHidden, setIsNavbarHidden] = useState(isHomePage);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [productsDropdownOpen, setProductsDropdownOpen] = useState(false);
   const [mobileProductsOpen, setMobileProductsOpen] = useState(false);
@@ -34,15 +36,36 @@ export const Navbar: React.FC = () => {
       } else {
         setIsScrolled(false);
       }
+
+      if (pathname === "/") {
+        const animSection = document.getElementById("hero-animation-section");
+        if (animSection) {
+          const rect = animSection.getBoundingClientRect();
+          // Hide navbar when inside the scroll animation; reveal once scrolled past it
+          setIsNavbarHidden(rect.bottom > 80);
+        } else {
+          setIsNavbarHidden(false);
+        }
+      } else {
+        setIsNavbarHidden(false);
+      }
     };
+
     window.addEventListener("scroll", handleScroll, { passive: true });
+    handleScroll();
+
     return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
+  }, [pathname]);
 
   // Close menus on page route change
   useEffect(() => {
     setMobileMenuOpen(false);
     setProductsDropdownOpen(false);
+    if (pathname === "/") {
+      setIsNavbarHidden(true);
+    } else {
+      setIsNavbarHidden(false);
+    }
   }, [pathname]);
 
   const navLinks = [
@@ -96,7 +119,15 @@ export const Navbar: React.FC = () => {
   ];
 
   return (
-    <header className="sticky top-0 z-40 w-full transition-all duration-300">
+    <header
+      className={`z-40 w-full transition-all duration-500 ease-in-out ${
+        isHomePage ? "fixed top-0" : "sticky top-0"
+      } ${
+        isNavbarHidden && isHomePage
+          ? "-translate-y-full opacity-0 pointer-events-none"
+          : "translate-y-0 opacity-100 pointer-events-auto"
+      }`}
+    >
       {/* Main Navbar */}
       <nav
         className={`w-full transition-all duration-300 ${
