@@ -17,6 +17,7 @@ const FRAME_PATH = (index: number) =>
 export const Hero: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const ambientCanvasRef = useRef<HTMLCanvasElement>(null);
 
   // Cache of preloaded HTMLImageElements
   const imagesRef = useRef<(HTMLImageElement | null)[]>(
@@ -25,7 +26,7 @@ export const Hero: React.FC = () => {
   const lastDrawnFrameRef = useRef<number>(-1);
   const rafIdRef = useRef<number | null>(null);
 
-  // Draw a specific frame to canvas with aspect-ratio cover & Retina support
+  // Draw a specific frame to canvas with intelligent mobile portrait & desktop landscape framing
   const renderFrame = useCallback((frameIndex: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -62,25 +63,75 @@ export const Hero: React.FC = () => {
     const height = canvas.height;
     const imageWidth = imgToDraw.naturalWidth || 1920;
     const imageHeight = imgToDraw.naturalHeight || 1088;
-
-    // object-fit: cover math to ensure full coverage without stretching
-    const canvasRatio = width / height;
     const imageRatio = imageWidth / imageHeight;
+    const canvasRatio = width / height;
 
-    let drawWidth = width;
-    let drawHeight = height;
-    let offsetX = 0;
-    let offsetY = 0;
+    // Detect mobile portrait orientation (tall screen)
+    const isPortrait = canvasRatio < 1.05;
 
-    if (canvasRatio > imageRatio) {
-      drawHeight = width / imageRatio;
-      offsetY = (height - drawHeight) / 2;
+    if (isPortrait) {
+      // ========================================================
+      // MOBILE PORTRAIT OPTIMIZATION:
+      // Zero crop! 100% of the video width is visible.
+      // "MATSHEPO AFRICA", cranes, and splashes are completely in-frame.
+      // Rendered at native Full-HD resolution (no 5x digital zoom degradation).
+      // ========================================================
+
+      // 1. Draw ambient background reflection on the ambient canvas
+      const ambientCanvas = ambientCanvasRef.current;
+      if (ambientCanvas) {
+        const ambCtx = ambientCanvas.getContext("2d", { alpha: false });
+        if (ambCtx) {
+          const ambW = ambientCanvas.width;
+          const ambH = ambientCanvas.height;
+          const ambRatio = ambW / ambH;
+          let bgW = ambW;
+          let bgH = ambH;
+          let bgX = 0;
+          let bgY = 0;
+
+          if (ambRatio > imageRatio) {
+            bgH = ambW / imageRatio;
+            bgY = (ambH - bgH) / 2;
+          } else {
+            bgW = ambH * imageRatio;
+            bgX = (ambW - bgW) / 2;
+          }
+          ambCtx.drawImage(imgToDraw, bgX, bgY, bgW, bgH);
+        }
+      }
+
+      // 2. Clear main canvas with solid dark studio backdrop
+      ctx.fillStyle = "#030712";
+      ctx.fillRect(0, 0, width, height);
+
+      // 3. Render crisp foreground video fitted across full mobile screen width
+      const fgWidth = width;
+      const fgHeight = width / imageRatio;
+      const fgY = (height - fgHeight) / 2;
+
+      ctx.drawImage(imgToDraw, 0, fgY, fgWidth, fgHeight);
     } else {
-      drawWidth = height * imageRatio;
-      offsetX = (width - drawWidth) / 2;
+      // ========================================================
+      // DESKTOP & LANDSCAPE OPTIMIZATION:
+      // Fullscreen cinematic cover across 16:9 / ultrawide displays
+      // ========================================================
+      let drawWidth = width;
+      let drawHeight = height;
+      let offsetX = 0;
+      let offsetY = 0;
+
+      if (canvasRatio > imageRatio) {
+        drawHeight = width / imageRatio;
+        offsetY = (height - drawHeight) / 2;
+      } else {
+        drawWidth = height * imageRatio;
+        offsetX = (width - drawWidth) / 2;
+      }
+
+      ctx.drawImage(imgToDraw, offsetX, offsetY, drawWidth, drawHeight);
     }
 
-    ctx.drawImage(imgToDraw, offsetX, offsetY, drawWidth, drawHeight);
     lastDrawnFrameRef.current = frameIndex;
   }, []);
 
@@ -96,6 +147,15 @@ export const Hero: React.FC = () => {
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
+    }
+
+    // Keep ambient canvas lightweight (240x320) for lightning-fast GPU-blurred compositing
+    const ambientCanvas = ambientCanvasRef.current;
+    if (ambientCanvas) {
+      if (ambientCanvas.width !== 240 || ambientCanvas.height !== 320) {
+        ambientCanvas.width = 240;
+        ambientCanvas.height = 320;
+      }
     }
 
     if (lastDrawnFrameRef.current >= 0) {
@@ -168,11 +228,17 @@ export const Hero: React.FC = () => {
     };
   }, [renderFrame, updateCanvasSize]);
 
-  // Handle Window Resize
+  // Handle Window Resize and Orientation Change
   useEffect(() => {
     updateCanvasSize();
     window.addEventListener("resize", updateCanvasSize, { passive: true });
-    return () => window.removeEventListener("resize", updateCanvasSize);
+    window.addEventListener("orientationchange", updateCanvasSize, {
+      passive: true,
+    });
+    return () => {
+      window.removeEventListener("resize", updateCanvasSize);
+      window.removeEventListener("orientationchange", updateCanvasSize);
+    };
   }, [updateCanvasSize]);
 
   // Handle Scroll to update animation frames smoothly
@@ -212,24 +278,33 @@ export const Hero: React.FC = () => {
     <>
       {/* ========================================================
           1. PURE SCROLLING ANIMATION VIEWPORT (120 FRAMES)
-          100% Clean Cinematic Visuals - Zero Floating Buttons / HUD
+          - Desktop: Fullscreen 16:9 cinematic cover
+          - Mobile: Uncropped 100% width high-definition fit with ambient glow
          ======================================================== */}
       <section
         ref={containerRef}
-        className="relative h-[240vh] sm:h-[280vh] bg-black select-none"
+        className="relative h-[220vh] sm:h-[260vh] md:h-[280vh] bg-[#030712] select-none"
         id="hero-animation-section"
       >
-        {/* Sticky Fullscreen Canvas Viewport */}
-        <div className="sticky top-0 h-screen w-full overflow-hidden flex items-center justify-center">
-          {/* HTML5 Canvas for Full-Resolution 120-Frame Video Scrubbing */}
+        {/* Sticky Fullscreen Canvas Viewport with 100dvh support for mobile browsers */}
+        <div className="sticky top-0 h-screen supports-[height:100dvh]:h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-[#030712]">
+          {/* Ambient blurred reflection layer for mobile portrait */}
           <canvas
-            ref={canvasRef}
-            className="absolute inset-0 w-full h-full object-cover"
+            ref={ambientCanvasRef}
+            width={240}
+            height={320}
+            className="absolute inset-0 w-full h-full object-cover blur-3xl opacity-50 scale-125 pointer-events-none md:hidden"
           />
 
-          {/* Minimal Subtle Top/Bottom Edge Vignette for Smooth Transition */}
-          <div className="absolute top-0 inset-x-0 h-24 bg-gradient-to-b from-black/40 to-transparent pointer-events-none" />
-          <div className="absolute bottom-0 inset-x-0 h-24 bg-gradient-to-t from-black/50 to-transparent pointer-events-none" />
+          {/* Primary crisp, full-definition video canvas */}
+          <canvas
+            ref={canvasRef}
+            className="relative z-10 w-full h-full pointer-events-none"
+          />
+
+          {/* Minimal Subtle Edge Vignette for smooth transitions */}
+          <div className="absolute top-0 inset-x-0 h-20 sm:h-24 bg-gradient-to-b from-[#030712]/70 to-transparent pointer-events-none z-20" />
+          <div className="absolute bottom-0 inset-x-0 h-20 sm:h-24 bg-gradient-to-t from-[#030712]/80 to-transparent pointer-events-none z-20" />
         </div>
       </section>
 
@@ -239,33 +314,33 @@ export const Hero: React.FC = () => {
          ======================================================== */}
       <section
         id="hero-content"
-        className="relative bg-gradient-to-b from-white via-[#F5F8FC] to-[#EEF4FB] pt-14 pb-16 lg:pt-20 lg:pb-24 overflow-hidden border-b border-slate-200/60"
+        className="relative bg-gradient-to-b from-white via-[#F5F8FC] to-[#EEF4FB] pt-12 pb-16 sm:pt-16 sm:pb-20 lg:pt-20 lg:pb-24 overflow-hidden border-b border-slate-200/60"
       >
         {/* Architectural Grid Background Pattern */}
         <div className="absolute inset-0 opacity-[0.03] pointer-events-none bg-[radial-gradient(#0875C9_1px,transparent_1px)] [background-size:24px_24px]" />
 
         <div className="container-custom relative z-10">
-          <div className="max-w-4xl space-y-6">
+          <div className="max-w-4xl space-y-5 sm:space-y-6">
             {/* Location / Industry Tag */}
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50 border border-blue-200/60 text-[#0875C9] text-xs font-bold tracking-wide">
+            <div className="inline-flex items-center gap-2 px-3 sm:px-3.5 py-1.5 rounded-full bg-blue-50 border border-blue-200/60 text-[#0875C9] text-[11px] sm:text-xs font-bold tracking-wide">
               <span className="w-2 h-2 rounded-full bg-[#0875C9] animate-ping" />
               <span>CONSTRUCTION CHEMICALS MANUFACTURING • NAIROBI, KENYA</span>
             </div>
 
             {/* Main Headline */}
             <div className="space-y-2">
-              <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black text-[#073B69] tracking-tight leading-[1.08]">
+              <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-black text-[#073B69] tracking-tight leading-[1.1]">
                 SOME BONDS <br />
                 <span className="text-[#0875C9]">ARE FOREVER.</span>
               </h1>
-              <p className="text-lg sm:text-xl font-bold text-[#172333] pt-1">
+              <p className="text-base sm:text-lg lg:text-xl font-bold text-[#172333] pt-1">
                 Advanced Construction Chemicals for Stronger, More Durable
                 Buildings.
               </p>
             </div>
 
             {/* Supporting Description */}
-            <p className="text-slate-600 text-sm sm:text-base leading-relaxed max-w-2xl">
+            <p className="text-slate-600 text-xs sm:text-sm md:text-base leading-relaxed max-w-2xl">
               From high-performance tile adhesives to plasters &amp; flooring
               systems and reliable waterproofing systems, Matshepo Africa
               delivers quality construction solutions designed for modern
@@ -274,17 +349,17 @@ export const Hero: React.FC = () => {
             </p>
 
             {/* Primary & Secondary Action Buttons */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5 pt-2">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
               <Link
                 href="/products"
-                className="btn-yellow px-7 py-3.5 rounded-xl text-sm font-black flex items-center justify-center gap-2 shadow-sm text-center"
+                className="btn-yellow px-6 sm:px-7 py-3 sm:py-3.5 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-sm text-center"
               >
                 <span>EXPLORE OUR PRODUCTS</span>
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <Link
                 href="/contact"
-                className="px-6 py-3.5 rounded-xl text-sm font-bold border-2 border-[#0875C9] text-[#0875C9] hover:bg-blue-50/60 transition-colors flex items-center justify-center gap-2 text-center"
+                className="px-5 sm:px-6 py-3 sm:py-3.5 rounded-xl text-xs sm:text-sm font-bold border-2 border-[#0875C9] text-[#0875C9] hover:bg-blue-50/60 transition-colors flex items-center justify-center gap-2 text-center"
               >
                 <span>CONTACT US</span>
                 <ArrowRight className="w-4 h-4" />
