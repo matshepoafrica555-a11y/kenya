@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -8,9 +8,6 @@ import {
   Award,
   Sparkles,
   Globe,
-  Play,
-  Pause,
-  ChevronDown,
 } from "lucide-react";
 
 const TOTAL_FRAMES = 120;
@@ -20,12 +17,6 @@ const FRAME_PATH = (index: number) =>
 export const Hero: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const contentSectionRef = useRef<HTMLDivElement>(null);
-
-  // Animation & Frame tracking
-  const [currentFrame, setCurrentFrame] = useState(0);
-  const [scrollProgress, setScrollProgress] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
 
   // Cache of preloaded HTMLImageElements
   const imagesRef = useRef<(HTMLImageElement | null)[]>(
@@ -33,7 +24,6 @@ export const Hero: React.FC = () => {
   );
   const lastDrawnFrameRef = useRef<number>(-1);
   const rafIdRef = useRef<number | null>(null);
-  const autoPlayRafRef = useRef<number | null>(null);
 
   // Draw a specific frame to canvas with aspect-ratio cover & Retina support
   const renderFrame = useCallback((frameIndex: number) => {
@@ -205,8 +195,6 @@ export const Hero: React.FC = () => {
       }
 
       rafIdRef.current = requestAnimationFrame(() => {
-        setScrollProgress(progress);
-        setCurrentFrame(targetFrame);
         renderFrame(targetFrame);
       });
     };
@@ -220,70 +208,15 @@ export const Hero: React.FC = () => {
     };
   }, [renderFrame]);
 
-  // Auto-play feature: smooth automatic scrolling through the video animation
-  const toggleAutoPlay = () => {
-    if (isPlaying) {
-      setIsPlaying(false);
-      if (autoPlayRafRef.current) cancelAnimationFrame(autoPlayRafRef.current);
-    } else {
-      setIsPlaying(true);
-      const startAutoPlay = () => {
-        if (!containerRef.current) return;
-        const rect = containerRef.current.getBoundingClientRect();
-        const scrollableDistance = rect.height - window.innerHeight;
-        const currentProg = Math.min(
-          Math.max(-rect.top / scrollableDistance, 0),
-          1
-        );
-
-        if (currentProg >= 0.99) {
-          setIsPlaying(false);
-          return;
-        }
-
-        window.scrollBy({ top: 6, behavior: "auto" });
-        autoPlayRafRef.current = requestAnimationFrame(startAutoPlay);
-      };
-      autoPlayRafRef.current = requestAnimationFrame(startAutoPlay);
-    }
-  };
-
-  // Stop auto-play if user manually touches or scrolls
-  useEffect(() => {
-    const stopOnUserAction = () => {
-      if (isPlaying) {
-        setIsPlaying(false);
-        if (autoPlayRafRef.current) cancelAnimationFrame(autoPlayRafRef.current);
-      }
-    };
-    window.addEventListener("wheel", stopOnUserAction, { passive: true });
-    window.addEventListener("touchstart", stopOnUserAction, { passive: true });
-    return () => {
-      window.removeEventListener("wheel", stopOnUserAction);
-      window.removeEventListener("touchstart", stopOnUserAction);
-    };
-  }, [isPlaying]);
-
-  // Smooth scroll past the animation container directly to the content section below
-  const skipToContent = () => {
-    if (contentSectionRef.current) {
-      contentSectionRef.current.scrollIntoView({ behavior: "smooth" });
-    } else if (containerRef.current) {
-      const rect = containerRef.current.getBoundingClientRect();
-      const targetTop = window.scrollY + rect.bottom;
-      window.scrollTo({ top: targetTop, behavior: "smooth" });
-    }
-  };
-
   return (
     <>
       {/* ========================================================
           1. PURE SCROLLING ANIMATION VIEWPORT (120 FRAMES)
-          Zero text overlays - Pure, high-quality cinematic visuals!
+          100% Clean Cinematic Visuals - Zero Floating Buttons / HUD
          ======================================================== */}
       <section
         ref={containerRef}
-        className="relative h-[260vh] sm:h-[300vh] bg-black select-none"
+        className="relative h-[240vh] sm:h-[280vh] bg-black select-none"
         id="hero-animation-section"
       >
         {/* Sticky Fullscreen Canvas Viewport */}
@@ -294,78 +227,9 @@ export const Hero: React.FC = () => {
             className="absolute inset-0 w-full h-full object-cover"
           />
 
-          {/* Minimal, Subtle Top/Bottom Edge Vignette for Smooth Transition */}
-          <div className="absolute top-0 inset-x-0 h-24 bg-gradient-to-b from-black/50 to-transparent pointer-events-none" />
-          <div className="absolute bottom-0 inset-x-0 h-28 bg-gradient-to-t from-black/60 to-transparent pointer-events-none" />
-
-          {/* Minimal, Unobtrusive Controls & Scrubber HUD */}
-          <div className="absolute bottom-6 inset-x-0 z-20 pointer-events-none">
-            <div className="container-custom flex items-center justify-between">
-              {/* Subtle Scroll Prompt (fades out as user scrolls) */}
-              <div
-                style={{
-                  opacity: Math.max(0, 1 - scrollProgress * 3),
-                }}
-                className="flex items-center gap-2 px-4 py-2 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-white text-xs font-semibold shadow-lg transition-opacity pointer-events-auto"
-              >
-                <span className="w-2 h-2 rounded-full bg-[#FFC400] animate-pulse" />
-                <span>SCROLL TO EXPLORE</span>
-                <ChevronDown className="w-4 h-4 animate-bounce text-[#FFC400]" />
-              </div>
-
-              {/* Controls: Auto Play, Frame Counter, Skip to Content */}
-              <div className="ml-auto flex items-center gap-2 pointer-events-auto">
-                {/* Auto Play Button */}
-                <button
-                  onClick={toggleAutoPlay}
-                  type="button"
-                  aria-label={
-                    isPlaying ? "Pause animation" : "Auto play animation"
-                  }
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-white text-xs font-bold transition-all shadow-md cursor-pointer"
-                >
-                  {isPlaying ? (
-                    <>
-                      <Pause className="w-3.5 h-3.5 text-amber-400" />
-                      <span className="hidden sm:inline">PAUSE</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5 text-sky-400 fill-sky-400" />
-                      <span className="hidden sm:inline">PLAY</span>
-                    </>
-                  )}
-                </button>
-
-                {/* Frame Counter Badge */}
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white/80 text-xs font-mono font-medium shadow-md">
-                  <span className="text-white font-bold">
-                    {String(currentFrame + 1).padStart(3, "0")}
-                  </span>
-                  <span className="text-slate-500">/</span>
-                  <span>{TOTAL_FRAMES}</span>
-                </div>
-
-                {/* Skip to Content Button */}
-                <button
-                  onClick={skipToContent}
-                  type="button"
-                  className="px-3.5 py-1.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-white text-xs font-semibold transition-all shadow-md cursor-pointer flex items-center gap-1"
-                >
-                  <span>Skip</span>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Micro Progress Bar along the very bottom */}
-            <div className="w-full h-1 bg-white/10 mt-3 overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-[#0875C9] via-[#38BDF8] to-[#FFC400] transition-all duration-75"
-                style={{ width: `${Math.round(scrollProgress * 100)}%` }}
-              />
-            </div>
-          </div>
+          {/* Minimal Subtle Top/Bottom Edge Vignette for Smooth Transition */}
+          <div className="absolute top-0 inset-x-0 h-24 bg-gradient-to-b from-black/40 to-transparent pointer-events-none" />
+          <div className="absolute bottom-0 inset-x-0 h-24 bg-gradient-to-t from-black/50 to-transparent pointer-events-none" />
         </div>
       </section>
 
@@ -374,7 +238,6 @@ export const Hero: React.FC = () => {
           Headline, Value Proposition, Action CTAs & Trust Badges
          ======================================================== */}
       <section
-        ref={contentSectionRef}
         id="hero-content"
         className="relative bg-gradient-to-b from-white via-[#F5F8FC] to-[#EEF4FB] pt-14 pb-16 lg:pt-20 lg:pb-24 overflow-hidden border-b border-slate-200/60"
       >
