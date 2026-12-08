@@ -19,69 +19,84 @@ export const Hero: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ambientCanvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Cache of preloaded HTMLImageElements
+  // Cache of preloaded and pre-decoded HTMLImageElements
   const imagesRef = useRef<(HTMLImageElement | null)[]>(
     new Array(TOTAL_FRAMES).fill(null)
   );
   const lastDrawnFrameRef = useRef<number>(-1);
-  const rafIdRef = useRef<number | null>(null);
+  const targetFrameRef = useRef<number>(0);
 
-  // Draw a specific frame to canvas with intelligent mobile portrait & desktop landscape framing
-  const renderFrame = useCallback((frameIndex: number) => {
+  // Smooth scroll scrubbing state
+  const targetProgressRef = useRef<number>(0);
+  const currentProgressRef = useRef<number>(0);
+  const animRafRef = useRef<number | null>(null);
+
+  // Draw a specific frame to canvas with high-quality resampling & mobile/desktop framing
+  const renderFrame = useCallback((frameIndex: number, force = false) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!canvas || canvas.width === 0 || canvas.height === 0) return;
+
+    const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
-    // Find the closest available image if target frame is still downloading
+    // Find exact frame or closest decoded fallback while background frames stream in
+    let resolvedIndex = frameIndex;
     let imgToDraw = imagesRef.current[frameIndex];
-    if (!imgToDraw || !imgToDraw.complete) {
-      if (
-        lastDrawnFrameRef.current >= 0 &&
-        imagesRef.current[lastDrawnFrameRef.current]?.complete
-      ) {
-        imgToDraw = imagesRef.current[lastDrawnFrameRef.current];
-      } else {
-        for (let delta = 1; delta < TOTAL_FRAMES; delta++) {
-          const prev = frameIndex - delta;
-          const next = frameIndex + delta;
-          if (prev >= 0 && imagesRef.current[prev]?.complete) {
-            imgToDraw = imagesRef.current[prev];
-            break;
-          }
-          if (next < TOTAL_FRAMES && imagesRef.current[next]?.complete) {
-            imgToDraw = imagesRef.current[next];
-            break;
-          }
+
+    if (!imgToDraw || !imgToDraw.complete || imgToDraw.naturalWidth === 0) {
+      imgToDraw = null;
+      for (let delta = 1; delta < TOTAL_FRAMES; delta++) {
+        const prev = frameIndex - delta;
+        const next = frameIndex + delta;
+        if (
+          prev >= 0 &&
+          imagesRef.current[prev]?.complete &&
+          imagesRef.current[prev]!.naturalWidth > 0
+        ) {
+          imgToDraw = imagesRef.current[prev];
+          resolvedIndex = prev;
+          break;
+        }
+        if (
+          next < TOTAL_FRAMES &&
+          imagesRef.current[next]?.complete &&
+          imagesRef.current[next]!.naturalWidth > 0
+        ) {
+          imgToDraw = imagesRef.current[next];
+          resolvedIndex = next;
+          break;
         }
       }
     }
 
-    if (!imgToDraw || !imgToDraw.complete) return;
+    if (!imgToDraw) return;
+    if (!force && lastDrawnFrameRef.current === resolvedIndex) return;
 
     const width = canvas.width;
     const height = canvas.height;
-    const imageWidth = imgToDraw.naturalWidth || 1920;
-    const imageHeight = imgToDraw.naturalHeight || 1088;
+    const imageWidth = imgToDraw.naturalWidth || 2560;
+    const imageHeight = imgToDraw.naturalHeight || 1450;
     const imageRatio = imageWidth / imageHeight;
     const canvasRatio = width / height;
 
-    // Detect mobile portrait orientation (tall screen)
+    // Enforce maximum-quality browser resampling on every draw
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+
     const isPortrait = canvasRatio < 1.05;
 
     if (isPortrait) {
       // ========================================================
       // MOBILE PORTRAIT OPTIMIZATION:
-      // Zero crop! 100% of the video width is visible.
-      // "MATSHEPO AFRICA", cranes, and splashes are completely in-frame.
-      // Rendered at native Full-HD resolution (no 5x digital zoom degradation).
+      // Transparent clear lets the live ambient glow canvas shine
+      // above and below the crisp, uncropped 2.5K foreground video.
       // ========================================================
-
-      // 1. Draw ambient background reflection on the ambient canvas
       const ambientCanvas = ambientCanvasRef.current;
       if (ambientCanvas) {
         const ambCtx = ambientCanvas.getContext("2d", { alpha: false });
         if (ambCtx) {
+          ambCtx.imageSmoothingEnabled = true;
+          ambCtx.imageSmoothingQuality = "medium";
           const ambW = ambientCanvas.width;
           const ambH = ambientCanvas.height;
           const ambRatio = ambW / ambH;
@@ -101,11 +116,8 @@ export const Hero: React.FC = () => {
         }
       }
 
-      // 2. Clear main canvas with solid dark studio backdrop
-      ctx.fillStyle = "#030712";
-      ctx.fillRect(0, 0, width, height);
+      ctx.clearRect(0, 0, width, height);
 
-      // 3. Render crisp foreground video fitted across full mobile screen width
       const fgWidth = width;
       const fgHeight = width / imageRatio;
       const fgY = (height - fgHeight) / 2;
@@ -114,7 +126,7 @@ export const Hero: React.FC = () => {
     } else {
       // ========================================================
       // DESKTOP & LANDSCAPE OPTIMIZATION:
-      // Fullscreen cinematic cover across 16:9 / ultrawide displays
+      // Fullscreen 2.5K QHD cinematic cover across high-DPI displays
       // ========================================================
       let drawWidth = width;
       let drawHeight = height;
@@ -132,91 +144,103 @@ export const Hero: React.FC = () => {
       ctx.drawImage(imgToDraw, offsetX, offsetY, drawWidth, drawHeight);
     }
 
-    lastDrawnFrameRef.current = frameIndex;
+    lastDrawnFrameRef.current = resolvedIndex;
   }, []);
 
-  // Resize canvas according to display width & devicePixelRatio
+  // Resize canvas to full hardware DPR (up to 3x Retina/mobile sharpness)
   const updateCanvasSize = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const rect = canvas.getBoundingClientRect();
-    const w = Math.floor(rect.width * dpr);
-    const h = Math.floor(rect.height * dpr);
+    const w = Math.max(1, Math.floor(rect.width * dpr));
+    const h = Math.max(1, Math.floor(rect.height * dpr));
 
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
     }
 
-    // Keep ambient canvas lightweight (240x320) for lightning-fast GPU-blurred compositing
     const ambientCanvas = ambientCanvasRef.current;
     if (ambientCanvas) {
-      if (ambientCanvas.width !== 240 || ambientCanvas.height !== 320) {
+      if (ambientCanvas.width !== 240 || ambientCanvas.height !== 360) {
         ambientCanvas.width = 240;
-        ambientCanvas.height = 320;
+        ambientCanvas.height = 360;
       }
     }
 
-    if (lastDrawnFrameRef.current >= 0) {
-      renderFrame(lastDrawnFrameRef.current);
-    }
+    const frameToDraw =
+      lastDrawnFrameRef.current >= 0
+        ? lastDrawnFrameRef.current
+        : targetFrameRef.current;
+    renderFrame(frameToDraw, true);
   }, [renderFrame]);
 
-  // Preload frames progressively
+  // Progressive keyframe-first preloading + off-thread img.decode()
   useEffect(() => {
     let isCancelled = false;
 
-    const loadSingleFrame = (index: number): Promise<void> => {
-      return new Promise((resolve) => {
-        if (imagesRef.current[index]) {
-          resolve();
-          return;
-        }
-        const img = new Image();
-        img.src = FRAME_PATH(index);
-        img.onload = () => {
-          if (!isCancelled) {
-            imagesRef.current[index] = img;
-            if (index === 0 && lastDrawnFrameRef.current === -1) {
-              renderFrame(0);
-            }
-          }
-          resolve();
-        };
-        img.onerror = () => {
-          resolve();
-        };
+    const loadSingleFrame = async (index: number): Promise<void> => {
+      if (imagesRef.current[index]) return;
+
+      const img = new Image();
+      img.decoding = "async";
+      img.src = FRAME_PATH(index);
+
+      await new Promise<void>((resolve) => {
+        img.onload = () => resolve();
+        img.onerror = () => resolve();
       });
+
+      if (isCancelled || img.naturalWidth === 0) return;
+
+      // Pre-decode pixels before storing so canvas drawImage has zero frame stutter
+      if (typeof img.decode === "function") {
+        try {
+          await img.decode();
+        } catch {
+          // Ignore decode rejections and still allow standard draw
+        }
+      }
+
+      if (isCancelled) return;
+      imagesRef.current[index] = img;
+
+      // Immediately sharpen frame on screen if user is currently scrolled near it
+      if (
+        (index === 0 && lastDrawnFrameRef.current === -1) ||
+        Math.abs(targetFrameRef.current - index) <= 2
+      ) {
+        renderFrame(targetFrameRef.current, true);
+      }
     };
 
     const preloadAll = async () => {
-      // 1. Immediately preload the first frame so it shows up instantly
+      // 1. Frame 0 immediately so the first frame paints instantaneously
       await loadSingleFrame(0);
       updateCanvasSize();
-      renderFrame(0);
+      renderFrame(0, true);
 
-      // 2. Preload the first batch of frames (1-20) for responsive initial scrolling
-      const initialBatch = [];
-      for (let i = 1; i <= 20 && i < TOTAL_FRAMES; i++) {
-        initialBatch.push(loadSingleFrame(i));
+      // 2. Priority keyframes across the entire timeline + opening sequence (frames 1-14)
+      const prioritySet = new Set<number>();
+      for (let i = 1; i <= 14 && i < TOTAL_FRAMES; i++) prioritySet.add(i);
+      for (let i = 15; i < TOTAL_FRAMES; i += 5) prioritySet.add(i);
+      prioritySet.add(TOTAL_FRAMES - 1);
+
+      await Promise.all(
+        Array.from(prioritySet).map((idx) => loadSingleFrame(idx))
+      );
+
+      // 3. Stream remaining in-between frames in fast parallel batches
+      const remaining: number[] = [];
+      for (let i = 1; i < TOTAL_FRAMES; i++) {
+        if (!prioritySet.has(i)) remaining.push(i);
       }
-      await Promise.all(initialBatch);
 
-      // 3. Preload remaining frames in smooth background batches
-      const remainingBatches: number[][] = [];
-      let currentBatch: number[] = [];
-      for (let i = 21; i < TOTAL_FRAMES; i++) {
-        currentBatch.push(i);
-        if (currentBatch.length >= 8) {
-          remainingBatches.push(currentBatch);
-          currentBatch = [];
-        }
-      }
-      if (currentBatch.length > 0) remainingBatches.push(currentBatch);
-
-      for (const batch of remainingBatches) {
+      const batchSize = 12;
+      for (let i = 0; i < remaining.length; i += batchSize) {
         if (isCancelled) break;
+        const batch = remaining.slice(i, i + batchSize);
         await Promise.all(batch.map((idx) => loadSingleFrame(idx)));
       }
     };
@@ -241,8 +265,36 @@ export const Hero: React.FC = () => {
     };
   }, [updateCanvasSize]);
 
-  // Handle Scroll to update animation frames smoothly
+  // Handle Scroll with smooth frame interpolation so wheel ticks never stutter
   useEffect(() => {
+    const tick = () => {
+      const target = targetProgressRef.current;
+      const current = currentProgressRef.current;
+      const diff = target - current;
+
+      if (Math.abs(diff) < 0.0008) {
+        currentProgressRef.current = target;
+        const finalFrame = Math.min(
+          Math.round(target * (TOTAL_FRAMES - 1)),
+          TOTAL_FRAMES - 1
+        );
+        targetFrameRef.current = finalFrame;
+        renderFrame(finalFrame);
+        animRafRef.current = null;
+        return;
+      }
+
+      currentProgressRef.current = current + diff * 0.28;
+      const interpolatedFrame = Math.min(
+        Math.round(currentProgressRef.current * (TOTAL_FRAMES - 1)),
+        TOTAL_FRAMES - 1
+      );
+      targetFrameRef.current = interpolatedFrame;
+      renderFrame(interpolatedFrame);
+
+      animRafRef.current = requestAnimationFrame(tick);
+    };
+
     const handleScroll = () => {
       if (!containerRef.current) return;
       const rect = containerRef.current.getBoundingClientRect();
@@ -251,35 +303,28 @@ export const Hero: React.FC = () => {
       if (scrollableDistance <= 0) return;
 
       const progress = Math.min(Math.max(-rect.top / scrollableDistance, 0), 1);
-      const targetFrame = Math.min(
-        Math.floor(progress * (TOTAL_FRAMES - 1)),
-        TOTAL_FRAMES - 1
-      );
+      targetProgressRef.current = progress;
 
-      if (rafIdRef.current) {
-        cancelAnimationFrame(rafIdRef.current);
+      if (!animRafRef.current) {
+        animRafRef.current = requestAnimationFrame(tick);
       }
-
-      rafIdRef.current = requestAnimationFrame(() => {
-        renderFrame(targetFrame);
-      });
     };
 
     window.addEventListener("scroll", handleScroll, { passive: true });
-    handleScroll(); // Initial check
+    handleScroll();
 
     return () => {
       window.removeEventListener("scroll", handleScroll);
-      if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
+      if (animRafRef.current) cancelAnimationFrame(animRafRef.current);
     };
   }, [renderFrame]);
 
   return (
     <>
       {/* ========================================================
-          1. PURE SCROLLING ANIMATION VIEWPORT (120 FRAMES)
-          - Desktop: Fullscreen 16:9 cinematic cover
-          - Mobile: Uncropped 100% width high-definition fit with ambient glow
+          1. PURE SCROLLING ANIMATION VIEWPORT (120 2.5K QHD FRAMES)
+          - Desktop: Fullscreen 2.5K QHD cinematic cover
+          - Mobile: Uncropped 100% width 2.5K clarity with live ambient glow
          ======================================================== */}
       <section
         ref={containerRef}
@@ -292,19 +337,19 @@ export const Hero: React.FC = () => {
           <canvas
             ref={ambientCanvasRef}
             width={240}
-            height={320}
-            className="absolute inset-0 w-full h-full object-cover blur-3xl opacity-50 scale-125 pointer-events-none md:hidden"
+            height={360}
+            className="absolute inset-0 w-full h-full object-cover blur-3xl opacity-70 scale-125 pointer-events-none md:hidden"
           />
 
-          {/* Primary crisp, full-definition video canvas */}
+          {/* Primary crisp, full-definition 2.5K video canvas */}
           <canvas
             ref={canvasRef}
             className="relative z-10 w-full h-full pointer-events-none"
           />
 
           {/* Minimal Subtle Edge Vignette for smooth transitions */}
-          <div className="absolute top-0 inset-x-0 h-20 sm:h-24 bg-gradient-to-b from-[#030712]/70 to-transparent pointer-events-none z-20" />
-          <div className="absolute bottom-0 inset-x-0 h-20 sm:h-24 bg-gradient-to-t from-[#030712]/80 to-transparent pointer-events-none z-20" />
+          <div className="absolute top-0 inset-x-0 h-20 sm:h-24 bg-gradient-to-b from-[#030712]/65 to-transparent pointer-events-none z-20" />
+          <div className="absolute bottom-0 inset-x-0 h-20 sm:h-24 bg-gradient-to-t from-[#030712]/75 to-transparent pointer-events-none z-20" />
         </div>
       </section>
 
