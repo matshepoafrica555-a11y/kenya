@@ -16,6 +16,7 @@ const FRAME_PATH = (index: number) =>
 
 export const Hero: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const stageWrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ambientCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -265,8 +266,35 @@ export const Hero: React.FC = () => {
     };
   }, [updateCanvasSize]);
 
-  // Handle Scroll with smooth frame interpolation so wheel ticks never stutter
+  // Always start at top (blank page) on page enter or refresh
   useEffect(() => {
+    const prevRestoration =
+      "scrollRestoration" in window.history
+        ? window.history.scrollRestoration
+        : null;
+    if ("scrollRestoration" in window.history) {
+      window.history.scrollRestoration = "manual";
+    }
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+    window.dispatchEvent(new Event("scroll"));
+
+    return () => {
+      if (prevRestoration && "scrollRestoration" in window.history) {
+        window.history.scrollRestoration = prevRestoration;
+      }
+    };
+  }, []);
+
+  // Handle Scroll with smooth frame interpolation and blank-until-scroll reveal
+  useEffect(() => {
+    const applyRevealOpacity = (progress: number) => {
+      if (!stageWrapperRef.current) return;
+      // Full blank page at rest (progress === 0), smoothly revealing animation once scrolling begins
+      const reveal =
+        progress <= 0.002 ? 0 : Math.min(Math.max(progress / 0.04, 0), 1);
+      stageWrapperRef.current.style.opacity = String(reveal);
+    };
+
     const tick = () => {
       const target = targetProgressRef.current;
       const current = currentProgressRef.current;
@@ -279,6 +307,7 @@ export const Hero: React.FC = () => {
           TOTAL_FRAMES - 1
         );
         targetFrameRef.current = finalFrame;
+        applyRevealOpacity(target);
         renderFrame(finalFrame);
         animRafRef.current = null;
         return;
@@ -290,6 +319,7 @@ export const Hero: React.FC = () => {
         TOTAL_FRAMES - 1
       );
       targetFrameRef.current = interpolatedFrame;
+      applyRevealOpacity(currentProgressRef.current);
       renderFrame(interpolatedFrame);
 
       animRafRef.current = requestAnimationFrame(tick);
@@ -311,6 +341,7 @@ export const Hero: React.FC = () => {
     };
 
     window.addEventListener("scroll", handleScroll, { passive: true });
+    applyRevealOpacity(0);
     handleScroll();
 
     return () => {
@@ -323,33 +354,39 @@ export const Hero: React.FC = () => {
     <>
       {/* ========================================================
           1. PURE SCROLLING ANIMATION VIEWPORT (120 2.5K QHD FRAMES)
-          - Desktop: Fullscreen 2.5K QHD cinematic cover
-          - Mobile: Uncropped 100% width 2.5K clarity with live ambient glow
+          - On enter / refresh: 100% full blank screen
+          - On scroll: reveals pure 2.5K scrolling animation
          ======================================================== */}
       <section
         ref={containerRef}
-        className="relative h-[220vh] sm:h-[260vh] md:h-[280vh] bg-[#030712] select-none"
+        className="relative h-[220vh] sm:h-[260vh] md:h-[280vh] bg-black select-none"
         id="hero-animation-section"
       >
         {/* Sticky Fullscreen Canvas Viewport with 100dvh support for mobile browsers */}
-        <div className="sticky top-0 h-screen supports-[height:100dvh]:h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-[#030712]">
-          {/* Ambient blurred reflection layer for mobile portrait */}
-          <canvas
-            ref={ambientCanvasRef}
-            width={240}
-            height={360}
-            className="absolute inset-0 w-full h-full object-cover blur-3xl opacity-70 scale-125 pointer-events-none md:hidden"
-          />
+        <div className="sticky top-0 h-screen supports-[height:100dvh]:h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-black">
+          <div
+            ref={stageWrapperRef}
+            style={{ opacity: 0 }}
+            className="absolute inset-0 w-full h-full pointer-events-none will-change-[opacity]"
+          >
+            {/* Ambient blurred reflection layer for mobile portrait */}
+            <canvas
+              ref={ambientCanvasRef}
+              width={240}
+              height={360}
+              className="absolute inset-0 w-full h-full object-cover blur-3xl opacity-70 scale-125 pointer-events-none md:hidden"
+            />
 
-          {/* Primary crisp, full-definition 2.5K video canvas */}
-          <canvas
-            ref={canvasRef}
-            className="relative z-10 w-full h-full pointer-events-none"
-          />
+            {/* Primary crisp, full-definition 2.5K video canvas */}
+            <canvas
+              ref={canvasRef}
+              className="relative z-10 w-full h-full pointer-events-none"
+            />
 
-          {/* Minimal Subtle Edge Vignette for smooth transitions */}
-          <div className="absolute top-0 inset-x-0 h-20 sm:h-24 bg-gradient-to-b from-[#030712]/65 to-transparent pointer-events-none z-20" />
-          <div className="absolute bottom-0 inset-x-0 h-20 sm:h-24 bg-gradient-to-t from-[#030712]/75 to-transparent pointer-events-none z-20" />
+            {/* Minimal Subtle Edge Vignette for smooth transitions */}
+            <div className="absolute top-0 inset-x-0 h-20 sm:h-24 bg-gradient-to-b from-black/65 to-transparent pointer-events-none z-20" />
+            <div className="absolute bottom-0 inset-x-0 h-20 sm:h-24 bg-gradient-to-t from-black/75 to-transparent pointer-events-none z-20" />
+          </div>
         </div>
       </section>
 

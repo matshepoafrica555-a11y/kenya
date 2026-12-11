@@ -86,7 +86,7 @@ export default function RootLayout({
     <html lang="en" className={plusJakartaSans.variable}>
       <body className="min-h-screen flex flex-col font-sans bg-[#F5F8FC] text-[#172333]">
         <QuoteProvider>
-          <Suspense fallback={<div className="h-16 bg-white w-full border-b border-slate-100" />}>
+          <Suspense fallback={null}>
             <Navbar />
           </Suspense>
           <main className="flex-1 w-full">{children}</main>
